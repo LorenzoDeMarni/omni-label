@@ -31,8 +31,8 @@ No cloud, no accounts, nothing uploaded. Clone it, run one install script, and y
 You need **Python 3.10+**, **Node.js 18+** and **Git** ([details below](#prerequisites)). An NVIDIA GPU makes training much faster, but isn't required.
 
 ```bash
-git clone https://github.com/LorenzoDeMarni/omni-label-local.git
-cd omni-label-local
+git clone https://github.com/LorenzoDeMarni/omni-label.git
+cd omni-label
 bash install.sh                                   # Windows: install.bat
 
 cp ~/Videos/my_clip.mp4 dataset/videos/           # any .mp4 .mov .mkv .avi .m4v .webm

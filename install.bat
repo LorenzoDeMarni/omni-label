@@ -1,5 +1,5 @@
 @echo off
-REM install.bat — one-shot setup for omni-label-local on Windows
+REM install.bat — one-shot setup for Omni-Label on Windows
 REM
 REM Usage:
 REM   install.bat

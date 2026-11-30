@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — one-shot setup for omni-label-local
+# install.sh — one-shot setup for Omni-Label
 #
 # Usage:
 #   bash install.sh
