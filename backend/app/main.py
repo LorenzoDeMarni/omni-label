@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 from app.dataset import build_dataset_router
 from app.dataset.root import set_runtime_dataset_root, validate_yolo_dataset_root
+from app.training import build_training_router, stop_running_job
 
 load_dotenv(override=False)
 
@@ -40,12 +41,15 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        # Only the local labeler UI may call the API, not other websites open in the browser.
+        allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
     app.include_router(build_dataset_router())
+    app.include_router(build_training_router())
+    app.add_event_handler("shutdown", stop_running_job)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

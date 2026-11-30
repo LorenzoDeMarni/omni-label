@@ -77,16 +77,52 @@ fi
 
 info "Using Node $(node --version) / npm $(npm --version)"
 
+# ── Venv helper ───────────────────────────────────────────────────────────────
+# Creates a venv, repairing a half-created one from an earlier failed run.
+# Some Linux distros ship Python without the venv/ensurepip module; if `uv` is
+# installed we fall back to it, otherwise we print the package to install.
+
+make_venv() {
+  local dir="$1" name
+  name="$(basename "$dir")"
+
+  if [ -d "$dir" ] && [ ! -x "$dir/bin/pip" ]; then
+    warn "Found an incomplete $name from an earlier run, recreating it ..."
+    rm -rf "$dir"
+  fi
+
+  if [ -d "$dir" ]; then
+    info "$name already exists, skipping creation."
+    return
+  fi
+
+  info "Creating $name ..."
+  if "$PYTHON" -m venv "$dir" >/dev/null 2>&1; then
+    return
+  fi
+  rm -rf "$dir"
+
+  if command -v uv &>/dev/null; then
+    warn "python -m venv is unavailable, creating $name with uv instead ..."
+    if uv venv --quiet --seed --python "$PYTHON" "$dir"; then
+      return
+    fi
+    rm -rf "$dir"
+  fi
+
+  error "Could not create the virtual environment $name."
+  echo ""
+  echo "  On Debian/Ubuntu, install the venv module and run this script again:"
+  echo "    sudo apt install python${PY_MAJOR}.${PY_MINOR}-venv"
+  echo ""
+  exit 1
+}
+
 # ── 1. Backend venv ───────────────────────────────────────────────────────────
 
 BACKEND_VENV="$REPO_ROOT/.venv"
 
-if [ ! -d "$BACKEND_VENV" ]; then
-  info "Creating backend venv at .venv ..."
-  "$PYTHON" -m venv "$BACKEND_VENV"
-else
-  info "Backend venv already exists (.venv), skipping creation."
-fi
+make_venv "$BACKEND_VENV"
 
 info "Installing backend dependencies (fastapi, uvicorn, opencv, ...) ..."
 "$BACKEND_VENV/bin/pip" install --quiet --upgrade pip
@@ -97,12 +133,7 @@ info "Backend dependencies installed."
 
 TRAIN_VENV="$REPO_ROOT/.venv-train"
 
-if [ ! -d "$TRAIN_VENV" ]; then
-  info "Creating training venv at .venv-train ..."
-  "$PYTHON" -m venv "$TRAIN_VENV"
-else
-  info "Training venv already exists (.venv-train), skipping creation."
-fi
+make_venv "$TRAIN_VENV"
 
 info "Installing training dependencies (ultralytics, torch, ...) ..."
 info "This may take several minutes the first time (large downloads)."
@@ -165,10 +196,9 @@ echo ""
 echo "  Next steps:"
 echo ""
 echo "  1. Drop videos into:  dataset/videos/"
-echo "     (or images directly into: dataset/images/train/)"
 echo ""
-echo "  2. Extract frames (if you have videos):"
-echo "     .venv/bin/python scripts/1_extract_frames.py --frames-per-video 50"
+echo "  2. Extract frames (5 per second by default):"
+echo "     .venv/bin/python scripts/1_extract_frames.py --fps 5"
 echo ""
 echo "  3. Split images into train/val/test:"
 echo "     .venv/bin/python scripts/2_split_dataset.py"

@@ -9,8 +9,6 @@ export type Box = {
 export const SPLITS = ["train", "val", "test"] as const;
 export type Split = (typeof SPLITS)[number];
 
-export type ProjectBanner = { name: string; datasetRoot: string | null };
-
 export function stemFromFilename(filename: string): string {
   const lastDot = filename.lastIndexOf(".");
   return lastDot <= 0 ? filename : filename.slice(0, lastDot);

@@ -35,7 +35,7 @@ REM ── Start backend ──────────────────�
 echo [INFO]  Starting backend on http://localhost:8000 ...
 set BACKEND_LOG=%REPO_ROOT%\.backend.log
 
-start "Omni-Label Backend" cmd /k "%REPO_ROOT%\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --app-dir "%REPO_ROOT%\backend" --log-level warning"
+start "Omni-Label Backend" cmd /k "%REPO_ROOT%\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --app-dir "%REPO_ROOT%\backend" --log-level warning"
 
 REM ── Wait a moment for backend to start ────────────────────────────────────────
 

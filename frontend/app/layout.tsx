@@ -1,30 +1,30 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { IBM_Plex_Mono, Sora } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const sora = Sora({
+const inter = Inter({
   subsets: ["latin"],
-  variable: "--font-ui",
+  variable: "--font-inter",
   display: "swap"
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
+const mono = JetBrains_Mono({
   subsets: ["latin"],
-  variable: "--font-mono",
+  variable: "--font-mono-face",
   weight: ["400", "500", "600"],
   display: "swap"
 });
 
 export const metadata: Metadata = {
-  title: "Omni-Label Local",
-  description: "Local image labeling tool for YOLO training"
+  title: "Omni-Label",
+  description: "Label video frames and train your own YOLOv11 object detector, all on your machine."
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body className={`${sora.variable} ${ibmPlexMono.variable}`}>{children}</body>
+      <body className={`${inter.variable} ${mono.variable}`}>{children}</body>
     </html>
   );
 }

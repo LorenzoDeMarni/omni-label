@@ -148,6 +148,72 @@ def build_dataset_router() -> APIRouter:
             )
         return {"classes": raw}
 
+    @router.delete("/classes/{index}")
+    def delete_class(index: int) -> dict:
+        """Remove a class and keep every label file consistent.
+
+        Boxes of the removed class are deleted, and boxes of later classes move down one id,
+        so they keep pointing at the same class name. (Only rewriting classes.txt would
+        silently relabel every box after the removed class.)
+        """
+        root = _ensure_current_root()
+        classes_file = root / "classes.txt"
+        classes = [ln.strip() for ln in classes_file.read_text(encoding="utf-8").splitlines() if ln.strip()] if classes_file.exists() else []
+        if not 0 <= index < len(classes):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No class with that index.")
+        if len(classes) == 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A dataset needs at least one class.")
+
+        removed_boxes = 0
+        changed_files = 0
+        for split in sorted(ALLOWED_SPLITS):
+            for label_path in (root / "labels" / split).glob("*.txt"):
+                try:
+                    lines = label_path.read_text(encoding="utf-8").splitlines()
+                except OSError:
+                    continue
+                out: list[str] = []
+                for line in lines:
+                    parts = line.split()
+                    if not parts:
+                        continue
+                    try:
+                        cid = int(parts[0])
+                    except ValueError:
+                        out.append(line)
+                        continue
+                    if cid == index:
+                        removed_boxes += 1
+                        continue
+                    if cid > index:
+                        parts[0] = str(cid - 1)
+                    out.append(" ".join(parts))
+                if out != [ln for ln in lines if ln.split()]:
+                    changed_files += 1
+                    if out:
+                        label_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+                    else:
+                        label_path.unlink()
+
+        del classes[index]
+        classes_file.write_text("\n".join(classes) + "\n", encoding="utf-8")
+        return {"classes": classes, "removed_boxes": removed_boxes, "changed_files": changed_files}
+
+    @router.get("/splits/{split}/labelled")
+    def get_labelled_stems(split: str) -> dict:
+        """Stems of the images in a split that have at least one box."""
+        root = _ensure_current_root()
+        _validate_split(split)
+        labels_dir = root / "labels" / split
+        stems = []
+        for p in labels_dir.glob("*.txt") if labels_dir.is_dir() else []:
+            try:
+                if p.read_text(encoding="utf-8").strip():
+                    stems.append(p.stem)
+            except OSError:
+                continue
+        return {"stems": sorted(stems)}
+
     @router.get("/splits/{split}/images")
     def list_images(split: str) -> dict:
         root = _ensure_current_root()

@@ -16,8 +16,8 @@ export function useLabelerCanvas({ split, currentFilename }: Params) {
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [zoomLockEnabled, setZoomLockEnabled] = useState(false);
-  const [inProgressBoxColor, setInProgressBoxColor] = useState("#7ece8a");
-  const [crosshairLineColor, setCrosshairLineColor] = useState("#64c8ff");
+  const [inProgressBoxColor, setInProgressBoxColor] = useState("#a3e635");
+  const [crosshairLineColor, setCrosshairLineColor] = useState("#e8eaef");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);

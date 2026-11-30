@@ -129,7 +129,7 @@ if not exist "dataset\labels\val" mkdir dataset\labels\val
 if not exist "dataset\labels\test" mkdir dataset\labels\test
 
 if not exist "dataset\classes.txt" (
-  echo object > dataset\classes.txt
+  >dataset\classes.txt echo object
 )
 
 if not exist "dataset\data.yaml" (
@@ -153,10 +153,9 @@ echo.
 echo   Next steps:
 echo.
 echo   1. Drop videos into:  dataset\videos\
-echo      (or images directly into: dataset\images\train\)
 echo.
-echo   2. Extract frames (if you have videos):
-echo      .venv\Scripts\python scripts\1_extract_frames.py --frames-per-video 50
+echo   2. Extract frames (5 per second by default):
+echo      .venv\Scripts\python scripts\1_extract_frames.py --fps 5
 echo.
 echo   3. Split images into train/val/test:
 echo      .venv\Scripts\python scripts\2_split_dataset.py

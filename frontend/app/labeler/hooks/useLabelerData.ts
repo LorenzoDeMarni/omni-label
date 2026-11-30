@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  deleteDatasetClass,
   getApiBase,
   getDatasetClasses,
   getDatasetRoot,
   getLabelFile,
+  getLabelledStems,
   getSplitImages,
-  getSplitStats,
+  invalidateDatasetCaches,
   pickDatasetRoot,
   putLabelFile,
   setDatasetClasses,
@@ -21,11 +23,16 @@ type Params = {
 export function useLabelerData({ split }: Params) {
   const [classes, setClasses] = useState<string[]>([]);
   const [splitCounts, setSplitCounts] = useState<Record<Split, number>>({ train: 0, val: 0, test: 0 });
-  const [classCountsBySplit, setClassCountsBySplit] = useState<Record<Split, Record<number, number>>>({
-    train: {},
-    val: {},
-    test: {}
+  // Stems of frames with at least one box, per split (drives progress and "next unlabelled").
+  const [labelledStems, setLabelledStems] = useState<Record<Split, Set<string>>>({
+    train: new Set(),
+    val: new Set(),
+    test: new Set()
   });
+  // Bumped whenever labels change on disk, so summaries elsewhere can refresh.
+  const [dataVersion, setDataVersion] = useState(0);
+  // Bumped to force everything to reload from disk (e.g. after auto-labelling).
+  const [reloadKey, setReloadKey] = useState(0);
   const [filenames, setFilenames] = useState<string[]>([]);
   const [imageIndex, setImageIndex] = useState(0);
   const [boxes, setBoxes] = useState<Box[]>([]);
@@ -157,6 +164,16 @@ export function useLabelerData({ split }: Params) {
     try {
       await putLabelFile(targetSplit, targetStem, body);
       lastSavedSnapshotRef.current = body;
+      setLabelledStems((prev) => {
+        const has = prev[targetSplit].has(targetStem);
+        const should = body.trim().length > 0;
+        if (has === should) return prev;
+        const nextSet = new Set(prev[targetSplit]);
+        if (should) nextSet.add(targetStem);
+        else nextSet.delete(targetStem);
+        return { ...prev, [targetSplit]: nextSet };
+      });
+      setDataVersion((v) => v + 1);
     } catch (e) {
       setSaveError((e as Error).message);
     }
@@ -180,6 +197,36 @@ export function useLabelerData({ split }: Params) {
     setImageIndex((i) => (i + 1) % filenames.length);
   }, [filenames.length, saveCurrentLabels]);
 
+  const goToIndex = useCallback(
+    (index: number) => {
+      if (index < 0 || index >= filenames.length) return;
+      void saveCurrentLabels();
+      setImageIndex(index);
+    },
+    [filenames.length, saveCurrentLabels]
+  );
+
+  /** Jump to the next frame (wrapping around) with no boxes. Returns false if every frame is labelled. */
+  const goToNextUnlabelled = useCallback(() => {
+    const done = labelledStems[split];
+    for (let step = 1; step <= filenames.length; step += 1) {
+      const idx = (imageIndex + step) % filenames.length;
+      const stem = stemFromFilename(filenames[idx]);
+      if (!done.has(stem) && !(stem === currentStem && boxesRef.current.length > 0)) {
+        goToIndex(idx);
+        return true;
+      }
+    }
+    return false;
+  }, [labelledStems, split, filenames, imageIndex, currentStem, goToIndex]);
+
+  /** Reload frames, labels and classes from disk (after something outside the labeler changed them). */
+  const reloadFromDisk = useCallback(() => {
+    invalidateDatasetCaches();
+    setReloadKey((k) => k + 1);
+    setDataVersion((v) => v + 1);
+  }, []);
+
   const clearBoxes = useCallback(() => {
     boxesStemRef.current = currentStem;
     setBoxes([]);
@@ -193,8 +240,8 @@ export function useLabelerData({ split }: Params) {
     setSelectedBoxIndex(null);
   }, [currentStem, selectedBoxIndex]);
 
-  const addClass = useCallback(() => {
-    const name = newClassName.trim();
+  const addClass = useCallback((nameArg?: string) => {
+    const name = (nameArg ?? newClassName).trim();
     if (!name || classes.includes(name)) return;
     const next = [...classes, name];
     setClasses(next);
@@ -203,20 +250,48 @@ export function useLabelerData({ split }: Params) {
     setDatasetClasses(next).catch(() => {});
   }, [classes, newClassName]);
 
+  // Deleting a class rewrites the label files on disk (its boxes go, later ids shift down),
+  // so reload everything afterwards.
   const removeClass = useCallback(
-    (idx: number) => {
+    async (idx: number) => {
       if (classes.length <= 1) return;
-      const next = classes.filter((_, i) => i !== idx);
+      await saveCurrentLabels();
+      const res = await deleteDatasetClass(idx);
+      setClasses(res.classes);
+      setSelectedClassIndex((i) => (i > idx ? i - 1 : Math.min(i, res.classes.length - 1)));
+      reloadFromDisk();
+    },
+    [classes, saveCurrentLabels, reloadFromDisk]
+  );
+
+  const renameClass = useCallback(
+    (idx: number, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed || classes.includes(trimmed) || idx < 0 || idx >= classes.length) return;
+      const next = classes.map((c, i) => (i === idx ? trimmed : c));
       setClasses(next);
-      setSelectedClassIndex((i) => (i >= next.length ? next.length - 1 : i));
       setDatasetClasses(next).catch(() => {});
     },
     [classes]
   );
 
-  useEffect(() => { void loadClasses(); }, [loadClasses]);
+  useEffect(() => { void loadClasses(); }, [loadClasses, reloadKey]);
   useEffect(() => { void loadCurrentDatasetRoot(); }, [loadCurrentDatasetRoot]);
-  useEffect(() => { void loadImages(); }, [loadImages]);
+  useEffect(() => { void loadImages(); }, [loadImages, reloadKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const results = await Promise.all(SPLITS.map(async (s) => [s, new Set(await getLabelledStems(s))] as const));
+        if (cancelled) return;
+        const next = { train: new Set<string>(), val: new Set<string>(), test: new Set<string>() };
+        for (const [s, stems] of results) next[s] = stems;
+        setLabelledStems(next);
+      } catch { /* informational */ }
+    })();
+    return () => { cancelled = true; };
+  }, [reloadKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -230,33 +305,7 @@ export function useLabelerData({ split }: Params) {
       } catch { /* informational */ }
     })();
     return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const results = await Promise.all(
-          SPLITS.map(async (s) => {
-            const stats = await getSplitStats(s);
-            const parsed: Record<number, number> = {};
-            for (const [k, v] of Object.entries(stats.class_counts ?? {})) {
-              const cid = parseInt(k, 10);
-              if (!Number.isNaN(cid)) parsed[cid] = v;
-            }
-            return [s, parsed] as const;
-          })
-        );
-        if (cancelled) return;
-        const next: Record<Split, Record<number, number>> = { train: {}, val: {}, test: {} };
-        for (const [s, counts] of results) next[s] = counts;
-        setClassCountsBySplit(next);
-      } catch {
-        if (!cancelled) setClassCountsBySplit({ train: {}, val: {}, test: {} });
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  }, [reloadKey]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !selectedClassHydratedRef.current) return;
@@ -329,22 +378,18 @@ export function useLabelerData({ split }: Params) {
         lastSavedSnapshotRef.current = "";
       }
     })();
-  }, [currentStem, split]);
+  }, [currentStem, split, reloadKey]);
 
   useEffect(() => { lastStemRef.current = currentStem; }, [currentStem]);
 
   const selectedClassName = classes[selectedClassIndex] ?? "N/A";
-  const selectedClassDistribution = {
-    train: classCountsBySplit.train[selectedClassIndex] ?? 0,
-    val: classCountsBySplit.val[selectedClassIndex] ?? 0,
-    test: classCountsBySplit.test[selectedClassIndex] ?? 0
-  };
 
   return {
     classes,
     setClasses,
     splitCounts,
-    classCountsBySplit,
+    labelledStems,
+    dataVersion,
     filenames,
     setFilenames,
     imageIndex,
@@ -372,17 +417,20 @@ export function useLabelerData({ split }: Params) {
     currentFilename,
     currentStem,
     selectedClassName,
-    selectedClassDistribution,
     chooseDatasetRoot,
     saveDatasetRootPath,
     saveLabels,
     saveCurrentLabels,
     goPrev,
     goNext,
+    goToIndex,
+    goToNextUnlabelled,
+    reloadFromDisk,
     clearBoxes,
     deleteSelectedBox,
     addClass,
     removeClass,
+    renameClass,
     formatApiError
   };
 }

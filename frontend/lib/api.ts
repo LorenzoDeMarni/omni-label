@@ -161,3 +161,129 @@ export async function putLabelFile(split: string, stem: string, body: string): P
   }
   splitStatsCache.delete(split);
 }
+
+export async function deleteDatasetClass(index: number): Promise<{ classes: string[]; removed_boxes: number; changed_files: number }> {
+  const res = await request<{ classes: string[]; removed_boxes: number; changed_files: number }>(
+    `/datasets/current/classes/${index}`,
+    { method: "DELETE" }
+  );
+  splitStatsCache.clear();
+  return res;
+}
+
+export async function getLabelledStems(split: string): Promise<string[]> {
+  const res = await request<{ stems: string[] }>(`/datasets/current/splits/${encodeURIComponent(split)}/labelled`);
+  return res.stems;
+}
+
+// ---- Training API ----
+
+export type SplitSummary = { images: number; labelled: number; boxes: number; per_class: number[] };
+
+export type TrainingSummary = {
+  classes: string[];
+  splits: Record<"train" | "val" | "test", SplitSummary>;
+  checks: { ok: boolean; label: string; detail: string }[];
+  ready: boolean;
+  busy: "train" | "autolabel" | null;
+};
+
+export type DeviceInfo = { available: boolean; name: string | null; installed: boolean };
+
+export type EpochRow = {
+  epoch: number;
+  precision: number | null;
+  recall: number | null;
+  map50: number | null;
+  map50_95: number | null;
+  train_box_loss: number | null;
+  train_cls_loss: number | null;
+  val_box_loss: number | null;
+  val_cls_loss: number | null;
+  time: number | null;
+};
+
+export type RunState = "idle" | "running" | "done" | "failed" | "stopped" | "interrupted" | "unknown";
+
+export type RunStatus = {
+  state: RunState;
+  run?: string;
+  model_size?: "nano" | "small" | "medium";
+  epochs?: number;
+  imgsz?: number;
+  classes?: string[];
+  train_frames?: number;
+  val_frames?: number;
+  started_at?: number;
+  finished_at?: number;
+  elapsed?: number | null;
+  eta?: number | null;
+  progress?: number;
+  epochs_done?: number;
+  history?: EpochRow[];
+  best?: EpochRow | null;
+  weights?: string | null;
+  files?: string[];
+  log_tail?: string[];
+  stopped_early?: boolean;
+  recommended_conf?: number | null;
+};
+
+export type RunListItem = {
+  run: string;
+  state: RunState;
+  model_size: string | null;
+  epochs: number | null;
+  started_at: number | null;
+  map50: number | null;
+};
+
+export type AutolabelStatus = {
+  state: "idle" | "running" | "done" | "failed" | "stopped";
+  run?: string;
+  done?: number;
+  total?: number;
+  report?: { frames_checked: number; frames_labelled: number; boxes: number; labelled: { split: string; stem: string; boxes: number }[] } | null;
+  log_tail?: string[];
+};
+
+export const getTrainingSummary = () => request<TrainingSummary>("/training/summary");
+export const getTrainingDevice = () => request<DeviceInfo>("/training/device");
+export const getTrainingStatus = () => request<RunStatus>("/training/status");
+export const getTrainingRun = (run: string) => request<RunStatus>(`/training/runs/${encodeURIComponent(run)}`);
+export const listTrainingRuns = () => request<RunListItem[]>("/training/runs");
+export const stopTraining = () => request<{ stopped: string }>("/training/stop", { method: "POST" });
+export const getAutolabelStatus = () => request<AutolabelStatus>("/training/autolabel/status");
+
+export function startTraining(body: { model_size: "nano" | "small" | "medium"; epochs: number; imgsz: number }) {
+  return request<RunStatus>("/training/start", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function startAutolabel(body: { run?: string; conf?: number }) {
+  return request<{ state: string; run: string }>("/training/autolabel", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function runFileUrl(run: string, filename: string): string {
+  return `${API_BASE}/training/runs/${encodeURIComponent(run)}/files/${encodeURIComponent(filename)}`;
+}
+
+export function invalidateDatasetCaches() {
+  clearDatasetCaches();
+}
+
+export type TestPredictions = {
+  conf: number;
+  frames: { file: string; boxes: { cls: number; conf: number; x: number; y: number; w: number; h: number }[] }[];
+};
+
+export const getTestPredictions = (run: string) => request<TestPredictions>(`/training/runs/${encodeURIComponent(run)}/test-predictions`);
+
+/** True if the backend answers its health check (it lives next to the API, outside /api/v1). */
+export async function isBackendUp(): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE.replace(/\/api\/v1\/?$/, "")}/healthz`, { cache: "no-store" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

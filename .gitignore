@@ -60,6 +60,11 @@ dataset/videos/*.tiff
 dataset/labels/train/*.txt
 dataset/labels/val/*.txt
 dataset/labels/test/*.txt
+dataset/labels/*.cache
+
+# Per-dataset config (created by install.sh / install.bat, edited by the labeler)
+dataset/classes.txt
+dataset/data.yaml
 
 # OS
 .DS_Store

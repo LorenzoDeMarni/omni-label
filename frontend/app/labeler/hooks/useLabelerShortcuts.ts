@@ -10,15 +10,15 @@ type Params = {
   setSelectedBoxIndex: React.Dispatch<React.SetStateAction<number | null>>;
   selectedBoxIndex: number | null;
   classesLength: number;
-  setSelectedClassIndex: React.Dispatch<React.SetStateAction<number>>;
+  setSelectedClassIndex: (index: number) => void;
   pushUndoSnapshot: (snapshot: Box[]) => void;
   goPrev: () => void;
   goNext: () => void;
   deleteSelectedBox: () => void;
   undo: () => void;
   redo: () => void;
-  resizeMode: boolean;
-  setResizeMode: React.Dispatch<React.SetStateAction<boolean>>;
+  goNextUnlabelled: () => void;
+  enabled: boolean;
 };
 
 export function useLabelerShortcuts({
@@ -36,8 +36,8 @@ export function useLabelerShortcuts({
   deleteSelectedBox,
   undo,
   redo,
-  resizeMode,
-  setResizeMode
+  goNextUnlabelled,
+  enabled
 }: Params) {
   const copiedBoxRef = useRef<Box | null>(null);
   const selectedBoxIndexRef = useRef<number | null>(selectedBoxIndex);
@@ -47,6 +47,7 @@ export function useLabelerShortcuts({
   const deleteSelectedBoxRef = useRef(deleteSelectedBox);
   const undoRef = useRef(undo);
   const redoRef = useRef(redo);
+  const goNextUnlabelledRef = useRef(goNextUnlabelled);
 
   useEffect(() => { selectedBoxIndexRef.current = selectedBoxIndex; }, [selectedBoxIndex]);
   useEffect(() => { classesLengthRef.current = classesLength; }, [classesLength]);
@@ -55,6 +56,7 @@ export function useLabelerShortcuts({
   useEffect(() => { deleteSelectedBoxRef.current = deleteSelectedBox; }, [deleteSelectedBox]);
   useEffect(() => { undoRef.current = undo; }, [undo]);
   useEffect(() => { redoRef.current = redo; }, [redo]);
+  useEffect(() => { goNextUnlabelledRef.current = goNextUnlabelled; }, [goNextUnlabelled]);
 
   const handleCopyBox = useCallback(() => {
     if (selectedBoxIndexRef.current === null) return;
@@ -93,6 +95,7 @@ export function useLabelerShortcuts({
   }, [boxesRef, boxesStemRef, currentStem, setBoxes, pushUndoSnapshot, setSelectedBoxIndex]);
 
   useEffect(() => {
+    if (!enabled) return;
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       const inInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
@@ -110,26 +113,24 @@ export function useLabelerShortcuts({
         if (!inInput && selectedBoxIndexRef.current !== null) { e.preventDefault(); handleDuplicateBox(); }
         return;
       }
-      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "r" || e.key === "R")) {
-        e.preventDefault();
-        if (selectedBoxIndexRef.current !== null) setResizeMode((v) => !v);
-        return;
-      }
       if (!inInput && e.key === "Escape") {
-        if (resizeMode) setResizeMode(false);
+        setSelectedBoxIndex(null);
         return;
       }
+      if (inInput) return; // typing in a field: leave text editing (incl. Ctrl+Z) alone
       if ((e.key === "z" || e.key === "Z") && mod) {
         e.preventDefault();
         if (e.shiftKey) redoRef.current();
         else undoRef.current();
         return;
       }
-      if (inInput) return;
+      if (mod) return;
       if (e.key === "a" || e.key === "A" || e.key === "ArrowLeft") {
         e.preventDefault(); goPrevRef.current();
       } else if (e.key === "d" || e.key === "D" || e.key === "ArrowRight") {
         e.preventDefault(); goNextRef.current();
+      } else if (e.key === "n" || e.key === "N") {
+        e.preventDefault(); goNextUnlabelledRef.current();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedBoxIndexRef.current !== null) { e.preventDefault(); deleteSelectedBoxRef.current(); }
       } else if (e.key >= "0" && e.key <= "9") {
@@ -139,7 +140,7 @@ export function useLabelerShortcuts({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [handleCopyBox, handlePasteBox, handleDuplicateBox, resizeMode, setResizeMode, setSelectedClassIndex]);
+  }, [enabled, handleCopyBox, handlePasteBox, handleDuplicateBox, setSelectedBoxIndex, setSelectedClassIndex]);
 
   return {
     canPaste: !!copiedBoxRef.current,

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { getClassColor } from "../../../lib/classColors";
 import type { Box } from "../types";
+
+// A drag smaller than this (in screen pixels) counts as a click, not a new box.
+const MIN_BOX_SCREEN_PX = 4;
 
 type Params = {
   imageSize: { w: number; h: number } | null;
@@ -18,8 +22,6 @@ type Params = {
   setSelectedBoxIndex: React.Dispatch<React.SetStateAction<number | null>>;
   inProgressBoxColor: string;
   crosshairLineColor: string;
-  resizeMode: boolean;
-  setResizeMode: React.Dispatch<React.SetStateAction<boolean>>;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   imageRef: React.MutableRefObject<HTMLImageElement | null>;
   imageBufferRef: React.MutableRefObject<HTMLCanvasElement | null>;
@@ -28,8 +30,8 @@ type Params = {
   redoStackRef: React.MutableRefObject<Box[][]>;
 };
 
-const BOX_LABEL_FONT =
-  "12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, 'Courier New', monospace";
+const BOX_LABEL_FONT = "600 12px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+const CANVAS_BG = "#0b0d11";
 
 export function useLabelerInteraction({
   imageSize,
@@ -47,8 +49,6 @@ export function useLabelerInteraction({
   setSelectedBoxIndex,
   inProgressBoxColor,
   crosshairLineColor,
-  resizeMode,
-  setResizeMode,
   canvasRef,
   imageRef,
   imageBufferRef,
@@ -70,6 +70,7 @@ export function useLabelerInteraction({
     startRect: { x1: number; y1: number; x2: number; y2: number };
   } | null>(null);
 
+  const pendingSelectRef = useRef<number | null>(null);
   const crosshairRef = useRef<{ x: number; y: number } | null>(null);
   const hoverBoxIndexRef = useRef<number | null>(null);
   const drawRafRef = useRef<number | null>(null);
@@ -85,10 +86,6 @@ export function useLabelerInteraction({
       drawCanvasRef.current();
     });
   }, []);
-
-  useEffect(() => {
-    if (!resizeMode) setResizingBox(null);
-  }, [resizeMode]);
 
   const canvasToImage = useCallback(
     (cx: number, cy: number): { x: number; y: number } | null => {
@@ -223,13 +220,31 @@ export function useLabelerInteraction({
     [boxes, yoloToCanvas, imageSize]
   );
 
-  const getClassColor = useCallback((classId: number): string => {
-    const id = Math.max(0, classId);
-    const hue = (id * 137.508) % 360;
-    const sat = 68 + (id % 3) * 10;
-    const light = 45 + (Math.floor(id / 3) % 3) * 8;
-    return `hsl(${hue.toFixed(1)} ${sat}% ${light}%)`;
-  }, []);
+  // Is the point on the box's outline or its name tag? That's where a selected box is grabbed to move it.
+  const isOnBoxGrabZone = useCallback(
+    (px: number, py: number, idx: number): boolean => {
+      const b = boxesRef.current[idx];
+      if (!b) return false;
+      const { cx, cy, cw, ch } = yoloToCanvas(b);
+      const left = cx - cw / 2;
+      const top = cy - ch / 2;
+      const right = cx + cw / 2;
+      const bottom = cy + ch / 2;
+      const tol = 6;
+      const withinX = px >= left - tol && px <= right + tol;
+      const withinY = py >= top - tol && py <= bottom + tol;
+      const onBorder =
+        (withinY && (Math.abs(px - left) <= tol || Math.abs(px - right) <= tol)) ||
+        (withinX && (Math.abs(py - top) <= tol || Math.abs(py - bottom) <= tol));
+      if (onBorder) return true;
+      const ctx = canvasRef.current?.getContext("2d");
+      if (!ctx) return false;
+      const label = classes[b.class_id] ?? `class ${b.class_id}`;
+      const { tagX, tagY, tagW, tagH } = getLabelTagRect(left, top, label, ctx);
+      return px >= tagX && px <= tagX + tagW && py >= tagY && py <= tagY + tagH;
+    },
+    [boxesRef, yoloToCanvas, canvasRef, classes, getLabelTagRect]
+  );
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -238,35 +253,39 @@ export function useLabelerInteraction({
       if (!rect) return;
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      const hoverIdx = getHoveredBoxIndex(x, y);
-      if (hoverIdx !== null) {
-        setSelectedBoxIndex(hoverIdx);
-        if (resizeMode) {
-          const handle = getResizeHandle(x, y, hoverIdx);
-          if (handle) {
-            const current = boxesRef.current;
-            boxesStemRef.current = currentStem;
-            pushUndoSnapshot([...current]);
-            redoStackRef.current = [];
-            setResizingBox({ idx: hoverIdx, handle, startRect: yoloToImageRect(current[hoverIdx]) });
-          }
-          return;
-        }
-        const pt = canvasToImageClamped(x, y);
-        if (pt) {
-          const current = boxesRef.current;
+      const sel = selectedBoxIndex;
+      const current = boxesRef.current;
+
+      // The selected box is resized by its handles and moved by its outline or name tag.
+      if (sel !== null && current[sel]) {
+        const handle = getResizeHandle(x, y, sel);
+        if (handle) {
           boxesStemRef.current = currentStem;
           pushUndoSnapshot([...current]);
           redoStackRef.current = [];
-          setDraggingBox({ idx: hoverIdx, startMouse: pt, startBox: { ...current[hoverIdx] } });
+          setResizingBox({ idx: sel, handle, startRect: yoloToImageRect(current[sel]) });
+          return;
         }
-        return;
+        if (isOnBoxGrabZone(x, y, sel)) {
+          const pt = canvasToImageClamped(x, y);
+          if (pt) {
+            boxesStemRef.current = currentStem;
+            pushUndoSnapshot([...current]);
+            redoStackRef.current = [];
+            setDraggingBox({ idx: sel, startMouse: pt, startBox: { ...current[sel] } });
+          }
+          return;
+        }
       }
+
+      // Everywhere else a drag draws a new box, even on top of existing boxes.
+      // A plain click (no drag) selects the box under the cursor (see handleMouseUp).
+      pendingSelectRef.current = getHoveredBoxIndex(x, y);
       setSelectedBoxIndex(null);
       const pt = canvasToImage(x, y);
       if (pt) setDragStart({ x: pt.x, y: pt.y });
     },
-    [imageSize, canvasRef, getHoveredBoxIndex, resizeMode, getResizeHandle, boxesRef, boxesStemRef, currentStem, pushUndoSnapshot, redoStackRef, yoloToImageRect, canvasToImageClamped, setSelectedBoxIndex, canvasToImage]
+    [imageSize, canvasRef, selectedBoxIndex, boxesRef, getResizeHandle, isOnBoxGrabZone, boxesStemRef, currentStem, pushUndoSnapshot, redoStackRef, yoloToImageRect, canvasToImageClamped, getHoveredBoxIndex, setSelectedBoxIndex, canvasToImage]
   );
 
   const handleMouseMove = useCallback(
@@ -314,7 +333,13 @@ export function useLabelerInteraction({
   }, [scheduleDraw]);
 
   const handleMouseUp = useCallback(() => {
-    if (dragStart && dragEnd && imageSize && classes.length > 0) {
+    // Ignore drags smaller than a few screen pixels: that was a click, not a box.
+    const minPx = MIN_BOX_SCREEN_PX / scale;
+    const drewBox =
+      !!dragStart && !!dragEnd &&
+      Math.abs(dragEnd.x - dragStart.x) >= minPx &&
+      Math.abs(dragEnd.y - dragStart.y) >= minPx;
+    if (drewBox && dragStart && dragEnd && imageSize && classes.length > 0) {
       const { x_center, y_center, width, height } = imageRectToYolo(dragStart.x, dragStart.y, dragEnd.x, dragEnd.y);
       if (width > 0 && height > 0) {
         boxesStemRef.current = currentStem;
@@ -325,9 +350,12 @@ export function useLabelerInteraction({
         });
       }
     }
+    // A click (no real drag) on a box selects it.
+    if (!drewBox && pendingSelectRef.current !== null) setSelectedBoxIndex(pendingSelectRef.current);
+    pendingSelectRef.current = null;
     setDragStart(null);
     setDragEnd(null);
-  }, [dragStart, dragEnd, imageSize, classes.length, imageRectToYolo, boxesStemRef, currentStem, setBoxes, pushUndoSnapshot, redoStackRef, selectedClassIndex]);
+  }, [dragStart, dragEnd, imageSize, classes.length, scale, imageRectToYolo, boxesStemRef, currentStem, setBoxes, pushUndoSnapshot, redoStackRef, selectedClassIndex, setSelectedBoxIndex]);
 
   useEffect(() => {
     if (!dragStart && !draggingBox && !resizingBox) return;
@@ -432,7 +460,7 @@ export function useLabelerInteraction({
       buffer.height = canvasSize.h;
       const bctx = buffer.getContext("2d");
       if (!bctx) return;
-      bctx.fillStyle = "#12121a";
+      bctx.fillStyle = CANVAS_BG;
       bctx.fillRect(0, 0, canvasSize.w, canvasSize.h);
       bctx.drawImage(imageRef.current, 0, 0, imageSize.w, imageSize.h, offset.x, offset.y, imageSize.w * scale, imageSize.h * scale);
       imageBufferRef.current = buffer;
@@ -450,7 +478,7 @@ export function useLabelerInteraction({
     if (!ctx) return;
     const hoverBoxIndex = hoverBoxIndexRef.current;
     const crosshair = crosshairRef.current;
-    ctx.fillStyle = "#12121a";
+    ctx.fillStyle = CANVAS_BG;
     ctx.fillRect(0, 0, canvasSize.w, canvasSize.h);
     if (imageBufferRef.current) ctx.drawImage(imageBufferRef.current, 0, 0);
     else if (imageRef.current && imageSize) ctx.drawImage(imageRef.current, 0, 0, imageSize.w, imageSize.h, offset.x, offset.y, imageSize.w * scale, imageSize.h * scale);
@@ -465,7 +493,7 @@ export function useLabelerInteraction({
       const left = cx - cw / 2;
       const top = cy - ch / 2;
       ctx.strokeRect(left, top, cw, ch);
-      if (isSelected && resizeMode) {
+      if (isSelected) {
         const right = cx + cw / 2;
         const bottom = cy + ch / 2;
         const mx = (left + right) / 2;
@@ -502,7 +530,7 @@ export function useLabelerInteraction({
       ctx.stroke();
       ctx.lineWidth = 2;
     }
-  }, [canvasRef, canvasSize, imageBufferRef, imageRef, imageSize, offset, scale, boxes, yoloToCanvas, getClassColor, selectedBoxIndex, resizeMode, classes, getLabelTagRect, dragStart, dragEnd, inProgressBoxColor, crosshairLineColor]);
+  }, [canvasRef, canvasSize, imageBufferRef, imageRef, imageSize, offset, scale, boxes, yoloToCanvas, selectedBoxIndex, classes, getLabelTagRect, dragStart, dragEnd, inProgressBoxColor, crosshairLineColor]);
 
   useEffect(() => {
     drawCanvasRef.current = drawCanvas;
@@ -510,7 +538,7 @@ export function useLabelerInteraction({
 
   useEffect(() => {
     scheduleDraw();
-  }, [scheduleDraw, boxes, selectedBoxIndex, dragStart, dragEnd, resizeMode, inProgressBoxColor, crosshairLineColor]);
+  }, [scheduleDraw, boxes, selectedBoxIndex, dragStart, dragEnd, inProgressBoxColor, crosshairLineColor]);
 
   useEffect(() => {
     scheduleDraw();
@@ -518,8 +546,12 @@ export function useLabelerInteraction({
 
   useEffect(() => {
     return () => {
+      // Reset the refs too: React (strict mode) re-runs effects after this cleanup, and a stale
+      // drawRafRef would make scheduleDraw think a frame is still pending, so it never draws again.
       if (drawRafRef.current !== null) window.cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = null;
       if (bufferBuildTimerRef.current) clearTimeout(bufferBuildTimerRef.current);
+      bufferBuildTimerRef.current = null;
     };
   }, [bufferBuildTimerRef]);
 
@@ -529,8 +561,6 @@ export function useLabelerInteraction({
     handleMouseMove,
     handleMouseUp,
     handleMouseLeave,
-    resizeMode,
-    setResizeMode,
     yoloToImageRect,
     setHoveredBoxIndex: (idx: number | null) => {
       hoverBoxIndexRef.current = idx;
